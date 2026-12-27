@@ -280,10 +280,10 @@ with tab3:
     st.subheader("Créer un album physique")
     with st.form("form_album"):
         c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
-        nom_alb = c1.text_input("Nom de l'album (ex. Classiques 1849-1900)")
-        nb_p = c2.number_input("Nb pages", min_value=1, value=30)
-        nb_l = c3.number_input("Lignes / page", min_value=1, value=6)
-        nb_c = c4.number_input("Cases / ligne", min_value=1, value=5)
+        nom_alb = c1.text_input("Nom de l'album (ex. Album 1 : Timbres-poste France)")
+        nb_p = c2.number_input("Nb pages", min_value=1, value=64)
+        nb_l = c3.number_input("Lignes / page", min_value=1, value=10)
+        nb_c = c4.number_input("Cases / ligne", min_value=1, value=6)
         if st.form_submit_button("➕ Créer l'album") and nom_alb.strip():
             supabase.table("albums").insert({
                 "nom": nom_alb.strip(),
@@ -295,34 +295,93 @@ with tab3:
             st.rerun()
 
     if not df_albums.empty:
-        st.subheader("Visualisation d'une page d'album")
+        st.subheader("Visualisation « Livre ouvert » de l'album")
         album_map = {r["nom"]: r for _, r in df_albums.iterrows()}
-        nom_sel = st.selectbox("Choisir un album", list(album_map.keys()))
+        v1, v2 = st.columns([2, 1])
+        nom_sel = v1.selectbox("Choisir un album", list(album_map.keys()))
         alb = album_map[nom_sel]
-        page_sel = st.number_input("Numéro de page", min_value=1, max_value=int(alb["nb_pages"]), value=1)
+        max_p = int(alb["nb_pages"])
+        page_sel = v2.number_input("Aller à la page", min_value=1, max_value=max_p, value=1)
 
-        sous = df_coll[
-            (df_coll["album_id"] == alb["id"]) & (df_coll["page"] == page_sel)
-        ] if not df_coll.empty else pd.DataFrame()
+        if page_sel == 1:
+            page_gauche, page_droite = None, 1
+        elif page_sel % 2 == 0:
+            page_gauche = page_sel
+            page_droite = page_sel + 1 if (page_sel + 1) <= max_p else None
+        else:
+            page_gauche = page_sel - 1
+            page_droite = page_sel
 
-        grille = {}
-        if not sous.empty:
-            for _, r in sous.iterrows():
-                if pd.notna(r["ligne"]) and pd.notna(r["colonne"]):
-                    key = (int(r["ligne"]), int(r["colonne"]))
-                    badge = "🟠 VAR" if r["est_variete"] else ("🔵 ÉCH" if r["a_echanger"] else "🟢 OK")
-                    grille[key] = f"{badge} <b>{r['numero_yt']}</b> ({r['type_timbre']})"
+        st.caption("Cliquez sur un timbre de la grille pour afficher sa fiche détaillée | 🟢 En collection | 🟠 Variété | 🔵 À échanger/vendre")
 
-        st.caption("Légende : 🟢 En collection | 🟠 Variété | 🔵 À échanger/vendre")
-        for l_idx in range(1, int(alb["nb_lignes"]) + 1):
-            cols = st.columns(int(alb["nb_colonnes"]))
-            for c_idx in range(1, int(alb["nb_colonnes"]) + 1):
-                contenu = grille.get((l_idx, c_idx), f"<span style='color:#999'>L{l_idx}-C{c_idx} (vide)</span>")
-                bord = "#e67e22" if "🟠" in contenu else ("#2980b9" if "🔵" in contenu else ("#27ae60" if "🟢" in contenu else "#ddd"))
-                cols[c_idx - 1].markdown(
-                    f"<div style='border:2px solid {bord}; border-radius:6px; padding:8px; text-align:center; margin-bottom:6px;'>{contenu}</div>",
-                    unsafe_allow_html=True
+        if "timbre_case_sel" not in st.session_state:
+            st.session_state.timbre_case_sel = None
+
+        def dessiner_page(col_conteneur, num_page):
+            with col_conteneur:
+                if num_page is None:
+                    st.markdown(
+                        "<div style='border:2px dashed #ccc; border-radius:8px; padding:40px; text-align:center; color:#888; background:#fafafa;'>"
+                        "📖 Couverture intérieure</div>",
+                        unsafe_allow_html=True
+                    )
+                    return
+
+                st.markdown(f"#### 📄 Page {num_page}")
+                sous = df_coll[
+                    (df_coll["album_id"] == alb["id"]) & (df_coll["page"] == num_page)
+                ] if not df_coll.empty else pd.DataFrame()
+
+                grille = {}
+                if not sous.empty:
+                    for _, r in sous.iterrows():
+                        if pd.notna(r["ligne"]) and pd.notna(r["colonne"]):
+                            grille[(int(r["ligne"]), int(r["colonne"]))] = r
+
+                for l_idx in range(1, int(alb["nb_lignes"]) + 1):
+                    cols = st.columns(int(alb["nb_colonnes"]))
+                    for c_idx in range(1, int(alb["nb_colonnes"]) + 1):
+                        r_case = grille.get((l_idx, c_idx))
+                        if r_case is not None:
+                            badge = "🟠" if r_case["est_variete"] else ("🔵" if r_case["a_echanger"] else "🟢")
+                            label_btn = f"{badge} {r_case['numero_yt']} ({r_case['type_timbre']})"
+                            if cols[c_idx - 1].button(label_btn, key=f"case_{alb['id']}_{num_page}_{l_idx}_{c_idx}", use_container_width=True):
+                                st.session_state.timbre_case_sel = int(r_case["id"])
+                        else:
+                            cols[c_idx - 1].markdown(
+                                f"<div style='border:1px solid #e6e6e6; border-radius:4px; padding:6px 2px; text-align:center; color:#bbb; font-size:10px;'>{l_idx}-{c_idx}</div>",
+                                unsafe_allow_html=True
+                            )
+
+        col_g, col_d = st.columns(2, gap="large")
+        dessiner_page(col_g, page_gauche)
+        dessiner_page(col_d, page_droite)
+
+        # Panneau de détails du timbre cliqué
+        if st.session_state.timbre_case_sel is not None and not df_coll.empty:
+            match = df_coll[df_coll["id"] == st.session_state.timbre_case_sel]
+            if not match.empty:
+                t_det = match.iloc[0]
+                st.divider()
+                st.subheader(f"🔎 Fiche du timbre sélectionné — N° {t_det['numero_yt']} ({t_det['annee']})")
+                d1, d2, d3 = st.columns([1, 2.5, 1.5])
+
+                if pd.notna(t_det.get("image_url")) and t_det["image_url"]:
+                    d1.image(t_det["image_url"], width=120)
+                else:
+                    d1.caption("🖼️ Pas de visuel")
+
+                statut_txt = "🔄 À échanger / vendre" if t_det["a_echanger"] else ("🟠 Variété en collection" if t_det["est_variete"] else "🟢 En collection")
+                d2.markdown(
+                    f"**Intitulé :** {t_det['titre']}  \n"
+                    f"**Type & État :** `{t_det['type_timbre']}` — **{t_det['etat']}** (Qté : {int(t_det['quantite'])})  \n"
+                    f"**Statut :** {statut_txt}  \n"
+                    f"**Emplacement :** {t_det['nom_album']} — Page **{int(t_det['page'])}**, Ligne **{int(t_det['ligne'])}**, Case **{int(t_det['colonne'])}**  \n"
+                    f"**Commentaire :** {t_det['notes'] if pd.notna(t_det['notes']) and t_det['notes'] else '*Aucun commentaire*'}"
                 )
+
+                d3.metric("Cote brute", f"{float(t_det['cote_unitaire_brute']):,.2f} €".replace(",", " "))
+                d3.metric("Valeur estimée", f"{float(t_det['valeur_unitaire_estimee']):,.2f} €".replace(",", " "))
 
 # ONGLET 4 : OPPORTUNITÉS D'ACHAT / AMÉLIORATION
 with tab4:
