@@ -10,7 +10,7 @@ if "authentifie" not in st.session_state:
 
 if not st.session_state.authentifie:
     st.title("📯 Gestion de Collection — Timbres de France")
-    mdp = st.text_input("Mot de passe d'accès :", type="password")
+    mdp = st.text_input("Mot de passe d'accès :", type="password", autocomplete="current-password")
     if st.button("Se connecter"):
         if mdp == st.secrets["APP_PASSWORD"]:
             st.session_state.authentifie = True
