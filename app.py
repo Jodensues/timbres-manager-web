@@ -211,9 +211,13 @@ with tab2:
         ]
         st.dataframe(df_ech_aff, use_container_width=True, hide_index=True)
 
-        id_ech = st.selectbox("ID à remettre en collection", df_echange["id"].tolist(), key="sel_ech")
-        if st.button("↩️ Remettre en collection"):
+        c_ech1, c_ech2, c_ech3 = st.columns([2, 1.5, 1])
+        id_ech = c_ech1.selectbox("ID de la ligne", df_echange["id"].tolist(), key="sel_ech")
+        if c_ech2.button("↩️ Remettre en collection"):
             supabase.table("ma_collection").update({"a_echanger": False}).eq("id", int(id_ech)).execute()
+            st.rerun()
+        if c_ech3.button("🗑️ Supprimer", key="del_ech"):
+            supabase.table("ma_collection").delete().eq("id", int(id_ech)).execute()
             st.rerun()
 
 # ONGLET 3 : ALBUMS (PLAN VISUEL)
