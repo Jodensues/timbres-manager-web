@@ -72,51 +72,100 @@ with tab1:
     if df_cat.empty:
         st.warning("Le catalogue est vide.")
     else:
-        options_timbres = {f"N° {r['numero_yt']} ({r['annee']}) — {r['titre']}": int(r['id']) for _, r in df_cat.iterrows()}
-        options_albums = {"— Non classé —": None}
-        if not df_albums.empty:
-            for _, a in df_albums.iterrows():
-                options_albums[a["nom"]] = int(a["id"])
+        # Pré-filtres pour trouver instantanément un timbre
+        pf1, pf2 = st.columns([1.5, 1.5])
+        periodes = [
+            "Toutes les périodes",
+            "1849–1900 (Classiques)",
+            "1901–1940 (Semi-modernes)",
+            "1941–1970 (Modernes)",
+            "1971–2000",
+            "2001 et après"
+        ]
+        choix_periode = pf1.selectbox("Filtrer par période", periodes)
+        filtre_rapide = pf2.text_input("Recherche rapide (ex: 105, 17A, Cérès...)")
 
-        with st.form("form_ajout_v2"):
-            c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
-            choix_label = c1.selectbox("Timbre (Y&T)", list(options_timbres.keys()))
-            type_t = c2.selectbox("Type", ["**", "*", "O"])
-            etat_t = c3.selectbox("État", ["Très bon", "Bon", "Abîmé"])
-            qte_t = c4.number_input("Quantité", min_value=1, value=1, step=1)
+        df_filtre = df_cat.copy()
+        if choix_periode == "1849–1900 (Classiques)":
+            df_filtre = df_filtre[(df_filtre["annee"] >= 1849) & (df_filtre["annee"] <= 1900)]
+        elif choix_periode == "1901–1940 (Semi-modernes)":
+            df_filtre = df_filtre[(df_filtre["annee"] >= 1901) & (df_filtre["annee"] <= 1940)]
+        elif choix_periode == "1941–1970 (Modernes)":
+            df_filtre = df_filtre[(df_filtre["annee"] >= 1941) & (df_filtre["annee"] <= 1970)]
+        elif choix_periode == "1971–2000":
+            df_filtre = df_filtre[(df_filtre["annee"] >= 1971) & (df_filtre["annee"] <= 2000)]
+        elif choix_periode == "2001 et après":
+            df_filtre = df_filtre[df_filtre["annee"] >= 2001]
 
-            c5, c6, c7 = st.columns([1.2, 1.5, 2.3])
-            est_var = c5.checkbox("Variété (cote manuelle)")
-            cote_man = c6.number_input("Cote manuelle brute (€)", min_value=0.0, value=0.0, step=1.0)
-            a_ech = c7.checkbox("Marquer comme À échanger / vendre")
+        if filtre_rapide.strip():
+            mot = filtre_rapide.strip().lower()
+            df_filtre = df_filtre[
+                df_filtre["numero_yt"].astype(str).str.lower().str.contains(mot) |
+                df_filtre["titre"].astype(str).str.lower().str.contains(mot)
+            ]
 
-            notes_t = st.text_input("Commentaire personnalisé (oblitération, nuance, défaut...)")
+        if df_filtre.empty:
+            st.info("Aucun timbre ne correspond à ce filtre.")
+        else:
+            options_timbres = {f"N° {r['numero_yt']} ({r['annee']}) — {r['titre']}": int(r['id']) for _, r in df_filtre.iterrows()}
+            choix_label = st.selectbox("Timbre (Y&T)", list(options_timbres.keys()))
+            t_id_sel = options_timbres[choix_label]
 
-            st.caption("Emplacement physique dans un album (optionnel)")
-            a1, a2, a3, a4 = st.columns([2, 1, 1, 1])
-            album_label = a1.selectbox("Album", list(options_albums.keys()))
-            page_t = a2.number_input("Page", min_value=0, value=0, step=1)
-            ligne_t = a3.number_input("Ligne", min_value=0, value=0, step=1)
-            col_t = a4.number_input("Case", min_value=0, value=0, step=1)
+            # Affichage immédiat des cotes de référence (**, *, O)
+            if not df_cotes.empty and (df_cotes["timbre_id"] == t_id_sel).any():
+                derniere_cote = df_cotes[df_cotes["timbre_id"] == t_id_sel].sort_values("annee_cote").iloc[-1]
+                st.info(
+                    f"💶 **Cotes catalogue ({int(derniere_cote['annee_cote'])}) :** "
+                    f"Neuf ** : **{derniere_cote['cote_neuf_sc']} €** | "
+                    f"Neuf * : **{derniere_cote['cote_neuf_ac']} €** | "
+                    f"Oblitéré O : **{derniere_cote['cote_oblitere']} €**"
+                )
+            else:
+                st.caption("Aucune cote enregistrée pour ce timbre.")
 
-            if st.form_submit_button("💾 Enregistrer"):
-                payload = {
-                    "timbre_id": options_timbres[choix_label],
-                    "type_timbre": type_t,
-                    "etat": etat_t,
-                    "quantite": int(qte_t),
-                    "notes": notes_t.strip() or None,
-                    "a_echanger": bool(a_ech),
-                    "est_variete": bool(est_var),
-                    "cote_manuelle": float(cote_man) if est_var else None,
-                    "album_id": options_albums[album_label],
-                    "page": int(page_t) if page_t > 0 else None,
-                    "ligne": int(ligne_t) if ligne_t > 0 else None,
-                    "colonne": int(col_t) if col_t > 0 else None,
-                }
-                supabase.table("ma_collection").insert(payload).execute()
-                st.success("Timbre ajouté !")
-                st.rerun()
+            options_albums = {"— Non classé —": None}
+            if not df_albums.empty:
+                for _, a in df_albums.iterrows():
+                    options_albums[a["nom"]] = int(a["id"])
+
+            with st.form("form_ajout_v2"):
+                c2, c3, c4 = st.columns([1, 1, 1])
+                type_t = c2.selectbox("Type", ["**", "*", "O"])
+                etat_t = c3.selectbox("État", ["Très bon", "Bon", "Abîmé"])
+                qte_t = c4.number_input("Quantité", min_value=1, value=1, step=1)
+
+                c5, c6, c7 = st.columns([1.2, 1.5, 2.3])
+                est_var = c5.checkbox("Variété (cote manuelle)")
+                cote_man = c6.number_input("Cote manuelle brute (€)", min_value=0.0, value=0.0, step=1.0)
+                a_ech = c7.checkbox("Marquer comme À échanger / vendre")
+
+                notes_t = st.text_input("Commentaire personnalisé (oblitération, nuance, défaut...)")
+
+                st.caption("Emplacement physique dans un album (optionnel)")
+                a1, a2, a3, a4 = st.columns([2, 1, 1, 1])
+                album_label = a1.selectbox("Album", list(options_albums.keys()))
+                page_t = a2.number_input("Page", min_value=0, value=0, step=1)
+                ligne_t = a3.number_input("Ligne", min_value=0, value=0, step=1)
+                col_t = a4.number_input("Case", min_value=0, value=0, step=1)
+
+                if st.form_submit_button("💾 Enregistrer"):
+                    payload = {
+                        "timbre_id": t_id_sel,
+                        "type_timbre": type_t,
+                        "etat": etat_t,
+                        "quantite": int(qte_t),
+                        "notes": notes_t.strip() or None,
+                        "a_echanger": bool(a_ech),
+                        "est_variete": bool(est_var),
+                        "cote_manuelle": float(cote_man) if est_var else None,
+                        "album_id": options_albums[album_label],
+                        "page": int(page_t) if page_t > 0 else None,
+                        "ligne": int(ligne_t) if ligne_t > 0 else None,
+                        "colonne": int(col_t) if col_t > 0 else None,
+                    }
+                    supabase.table("ma_collection").insert(payload).execute()
+                    st.success("Timbre ajouté !")
+                    st.rerun()
 
     st.subheader("Mes timbres en collection")
     if df_gardes.empty:
