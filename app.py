@@ -182,19 +182,66 @@ with tab1:
         ]
         st.dataframe(df_aff, use_container_width=True, hide_index=True)
 
-        st.markdown("**Modifier ou supprimer une ligne**")
+        st.divider()
+        st.subheader("✏️ Modifier ou supprimer un timbre enregistré")
         ids_dispo = df_gardes["id"].tolist()
-        col_sel, col_btn1, col_btn2, col_btn3 = st.columns([2, 1, 1, 1])
-        id_choisi = col_sel.selectbox("ID de la ligne", ids_dispo)
-        if col_btn1.button("🔄 Basculer Échange/Vente"):
-            supabase.table("ma_collection").update({"a_echanger": True}).eq("id", int(id_choisi)).execute()
-            st.rerun()
-        if col_btn2.button("✏️ État -> Très bon"):
-            supabase.table("ma_collection").update({"etat": "Très bon"}).eq("id", int(id_choisi)).execute()
-            st.rerun()
-        if col_btn3.button("🗑️ Supprimer"):
-            supabase.table("ma_collection").delete().eq("id", int(id_choisi)).execute()
-            st.rerun()
+        id_choisi = st.selectbox("Choisir l'ID de la ligne à modifier", ids_dispo, key="edit_id_sel")
+        ligne_edit = df_gardes[df_gardes["id"] == id_choisi].iloc[0]
+
+        options_albums_edit = {"— Non classé —": None}
+        if not df_albums.empty:
+            for _, a in df_albums.iterrows():
+                options_albums_edit[a["nom"]] = int(a["id"])
+        noms_albums_list = list(options_albums_edit.keys())
+        album_actuel = ligne_edit["nom_album"] if pd.notna(ligne_edit["nom_album"]) and ligne_edit["nom_album"] in noms_albums_list else "— Non classé —"
+
+        types_list = ["**", "*", "O"]
+        etats_list = ["Très bon", "Bon", "Abîmé"]
+
+        with st.form("form_edition_timbre"):
+            e1, e2, e3 = st.columns(3)
+            new_type = e1.selectbox("Type", types_list, index=types_list.index(ligne_edit["type_timbre"]))
+            new_etat = e2.selectbox("État", etats_list, index=etats_list.index(ligne_edit["etat"]))
+            new_qte = e3.number_input("Quantité", min_value=1, value=int(ligne_edit["quantite"]), step=1)
+
+            e4, e5, e6 = st.columns([1.2, 1.5, 2.3])
+            new_var = e4.checkbox("Variété", value=bool(ligne_edit["est_variete"]))
+            val_cote_man = float(ligne_edit["cote_manuelle"]) if pd.notna(ligne_edit["cote_manuelle"]) else 0.0
+            new_cote_man = e5.number_input("Cote manuelle (€)", min_value=0.0, value=val_cote_man, step=1.0)
+            new_ech = e6.checkbox("À échanger / vendre", value=bool(ligne_edit["a_echanger"]))
+
+            val_notes = str(ligne_edit["notes"]) if pd.notna(ligne_edit["notes"]) else ""
+            new_notes = st.text_input("Commentaire personnalisé", value=val_notes)
+
+            ea1, ea2, ea3, ea4 = st.columns([2, 1, 1, 1])
+            new_alb = ea1.selectbox("Album", noms_albums_list, index=noms_albums_list.index(album_actuel))
+            new_page = ea2.number_input("Page", min_value=0, value=int(ligne_edit["page"]) if pd.notna(ligne_edit["page"]) else 0, step=1)
+            new_ligne = ea3.number_input("Ligne", min_value=0, value=int(ligne_edit["ligne"]) if pd.notna(ligne_edit["ligne"]) else 0, step=1)
+            new_col = ea4.number_input("Case", min_value=0, value=int(ligne_edit["colonne"]) if pd.notna(ligne_edit["colonne"]) else 0, step=1)
+
+            b_save, b_del = st.columns([2, 1])
+            if b_save.form_submit_button("💾 Enregistrer les modifications"):
+                supabase.table("ma_collection").update({
+                    "type_timbre": new_type,
+                    "etat": new_etat,
+                    "quantite": int(new_qte),
+                    "est_variete": bool(new_var),
+                    "cote_manuelle": float(new_cote_man) if new_var else None,
+                    "a_echanger": bool(new_ech),
+                    "notes": new_notes.strip() or None,
+                    "album_id": options_albums_edit[new_alb],
+                    "page": int(new_page) if new_page > 0 else None,
+                    "ligne": int(new_ligne) if new_ligne > 0 else None,
+                    "colonne": int(new_col) if new_col > 0 else None,
+                }).eq("id", int(id_choisi)).execute()
+                st.success("Modifications enregistrées !")
+                st.rerun()
+
+            if b_del.form_submit_button("🗑️ Supprimer définitivement"):
+                supabase.table("ma_collection").delete().eq("id", int(id_choisi)).execute()
+                st.success("Ligne supprimée.")
+                st.rerun()
+
 # ONGLET 2 : À ÉCHANGER / VENDRE
 with tab2:
     st.subheader("Timbres disponibles pour échange ou vente")
