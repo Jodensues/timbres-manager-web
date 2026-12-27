@@ -111,17 +111,25 @@ with tab1:
             choix_label = st.selectbox("Timbre (Y&T)", list(options_timbres.keys()))
             t_id_sel = options_timbres[choix_label]
 
-            # Affichage immédiat des cotes de référence (**, *, O)
+            # Affichage immédiat de la photo et des cotes de référence (**, *, O)
+            ligne_t_sel = df_filtre[df_filtre["id"] == t_id_sel].iloc[0]
+            col_visu, col_info = st.columns([1, 4])
+
+            if pd.notna(ligne_t_sel.get("image_url")) and ligne_t_sel["image_url"]:
+                col_visu.image(ligne_t_sel["image_url"], width=110)
+            else:
+                col_visu.caption("🖼️ Pas de visuel")
+
             if not df_cotes.empty and (df_cotes["timbre_id"] == t_id_sel).any():
                 derniere_cote = df_cotes[df_cotes["timbre_id"] == t_id_sel].sort_values("annee_cote").iloc[-1]
-                st.info(
+                col_info.info(
                     f"💶 **Cotes catalogue ({int(derniere_cote['annee_cote'])}) :** "
                     f"Neuf ** : **{derniere_cote['cote_neuf_sc']} €** | "
                     f"Neuf * : **{derniere_cote['cote_neuf_ac']} €** | "
                     f"Oblitéré O : **{derniere_cote['cote_oblitere']} €**"
                 )
             else:
-                st.caption("Aucune cote enregistrée pour ce timbre.")
+                col_info.caption("Aucune cote enregistrée pour ce timbre.")
 
             options_albums = {"— Non classé —": None}
             if not df_albums.empty:
