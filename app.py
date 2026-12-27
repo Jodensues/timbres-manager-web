@@ -221,6 +221,8 @@ with tab1:
                 df_gardes_filtre["titre"].astype(str).str.lower().str.contains(m_coll)
             ]
 
+        df_gardes_filtre = df_gardes_filtre.sort_values(by=["timbre_id", "id"], ascending=[True, True])
+
         st.caption(f"Affichage de **{len(df_gardes_filtre)}** timbre(s) sur {len(df_gardes)}")
 
         df_aff = df_gardes_filtre[[
