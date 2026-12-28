@@ -1,22 +1,24 @@
+
 import streamlit as st
 import pandas as pd
 from supabase import create_client, Client
 
 st.set_page_config(page_title="Collection Timbres France", page_icon="📯", layout="wide")
 
-# --- 1. SÉCURITÉ : MOT DE PASSE ---
+# --- 1. SÉCURITÉ : MOT DE PASSE (VALIDABLE PAR ENTRÉE) ---
 if "authentifie" not in st.session_state:
     st.session_state.authentifie = False
 
 if not st.session_state.authentifie:
     st.title("📯 Gestion de Collection — Timbres de France")
-    mdp = st.text_input("Mot de passe d'accès :", type="password", autocomplete="current-password")
-    if st.button("Se connecter"):
-        if mdp == st.secrets["APP_PASSWORD"]:
-            st.session_state.authentifie = True
-            st.rerun()
-        else:
-            st.error("Mot de passe incorrect.")
+    with st.form("form_connexion"):
+        mdp = st.text_input("Mot de passe d'accès :", type="password", autocomplete="current-password")
+        if st.form_submit_button("Se connecter"):
+            if mdp == st.secrets["APP_PASSWORD"]:
+                st.session_state.authentifie = True
+                st.rerun()
+            else:
+                st.error("Mot de passe incorrect.")
     st.stop()
 
 # --- 2. CONNEXION SUPABASE & CHARGEMENT PAGINÉ (> 1000 LIGNES) ---
@@ -49,15 +51,22 @@ def fetch_all(table_name: str, order_col: str = "id", desc: bool = False):
 def charger_donnees():
     cat = fetch_all("catalogue_timbres", order_col="id", desc=False)
     cotes = fetch_all("cotes_annuelles", order_col="annee_cote", desc=False)
+    cotes_an = fetch_all("cotes_annees_completes", order_col="annee_cote", desc=False)
     coll = fetch_all("vue_collection_detaillee", order_col="id", desc=True)
     albums = fetch_all("albums", order_col="nom", desc=False)
-    return pd.DataFrame(cat), pd.DataFrame(cotes), pd.DataFrame(coll), pd.DataFrame(albums)
+    return (
+        pd.DataFrame(cat),
+        pd.DataFrame(cotes),
+        pd.DataFrame(cotes_an),
+        pd.DataFrame(coll),
+        pd.DataFrame(albums),
+    )
 
 def rafraichir_donnees():
     charger_donnees.clear()
     st.rerun()
 
-df_cat, df_cotes, df_coll, df_albums = charger_donnees()
+df_cat, df_cotes, df_cotes_an, df_coll, df_albums = charger_donnees()
 
 # --- 3. EN-TÊTE & INDICATEURS GLOBAUX ---
 st.title("📯 Collection Philatélique — France (Yvert & Tellier)")
@@ -89,6 +98,7 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🛒 Opportunités d'achat",
     "📖 Catalogue, Cotes & Graphiques"
 ])
+
 # ONGLET 1 : COLLECTION & SAISIE UNITAIRE
 with tab1:
     st.subheader("Ajouter un timbre physique")
@@ -133,24 +143,16 @@ with tab1:
             choix_label = st.selectbox("Timbre (Y&T)", list(options_timbres.keys()))
             t_id_sel = options_timbres[choix_label]
 
-            ligne_t_sel = df_filtre[df_filtre["id"] == t_id_sel].iloc[0]
-            col_visu, col_info = st.columns([1, 4])
-
-            if pd.notna(ligne_t_sel.get("image_url")) and ligne_t_sel["image_url"]:
-                col_visu.image(ligne_t_sel["image_url"], width=110)
-            else:
-                col_visu.caption("🖼️ Pas de visuel")
-
             if not df_cotes.empty and (df_cotes["timbre_id"] == t_id_sel).any():
                 derniere_cote = df_cotes[df_cotes["timbre_id"] == t_id_sel].sort_values("annee_cote").iloc[-1]
-                col_info.info(
+                st.info(
                     f"💶 **Cotes catalogue ({int(derniere_cote['annee_cote'])}) :** "
                     f"Neuf ** : **{derniere_cote['cote_neuf_sc']} €** | "
                     f"Neuf * : **{derniere_cote['cote_neuf_ac']} €** | "
                     f"Oblitéré O : **{derniere_cote['cote_oblitere']} €**"
                 )
             else:
-                col_info.caption("Aucune cote enregistrée pour ce timbre.")
+                st.caption("Aucune cote enregistrée pour ce timbre.")
 
             options_albums = {"— Non classé —": None}
             if not df_albums.empty:
@@ -221,9 +223,9 @@ with tab1:
                 df_gardes_filtre["titre"].astype(str).str.lower().str.contains(m_coll)
             ]
 
-        df_gardes_filtre = df_gardes_filtre.sort_values(by=["timbre_id", "id"], ascending=[True, True])
+        df_gardes_filtre = df_gardes_filtre.sort_values(by=["timbre_id", "id"], ascending=[True, True]).reset_index(drop=True)
 
-        st.caption(f"Affichage de **{len(df_gardes_filtre)}** timbre(s) sur {len(df_gardes)}")
+        st.caption(f"Affichage de **{len(df_gardes_filtre)}** timbre(s) sur {len(df_gardes)} — **Cliquez sur une ligne pour la ranger ou la modifier**")
 
         df_aff = df_gardes_filtre[[
             "id", "numero_yt", "annee", "titre", "type_timbre", "etat", "quantite",
@@ -234,18 +236,32 @@ with tab1:
             "ID", "N° Y&T", "Année", "Titre", "Type", "État", "Qté",
             "Variété", "Cote brute (€)", "Valeur (€)", "Album", "Page", "Ligne", "Case", "Commentaire"
         ]
-        st.dataframe(df_aff, use_container_width=True, hide_index=True)
+        selection = st.dataframe(
+            df_aff,
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="table_coll_click"
+        )
 
-        st.divider()
-        st.subheader("✏️ Modifier ou supprimer un timbre enregistré")
         if not df_gardes_filtre.empty:
-            options_edit = {
-                f"N° {r['numero_yt']} ({r['annee']}) [{r['type_timbre']}] — ID #{int(r['id'])}": int(r["id"])
-                for _, r in df_gardes_filtre.iterrows()
-            }
-            label_edit = st.selectbox("Choisir le timbre à modifier (filtré ci-dessus)", list(options_edit.keys()), key="edit_id_sel")
-            id_choisi = options_edit[label_edit]
-            ligne_edit = df_gardes[df_gardes["id"] == id_choisi].iloc[0]
+            st.divider()
+            lignes_sel = selection.selection.rows if selection and hasattr(selection, "selection") else []
+            if lignes_sel:
+                ligne_edit = df_gardes_filtre.iloc[lignes_sel[0]]
+                id_choisi = int(ligne_edit["id"])
+                st.subheader(f"✏️ Fiche sélectionnée : N° {ligne_edit['numero_yt']} ({ligne_edit['annee']}) — {ligne_edit['titre']}")
+            else:
+                st.subheader("✏️ Ranger ou modifier un timbre")
+                st.caption("💡 Astuce : cliquez directement sur une ligne dans le tableau ci-dessus, ou choisissez ci-dessous :")
+                options_edit = {
+                    f"N° {r['numero_yt']} ({r['annee']}) [{r['type_timbre']}] — ID #{int(r['id'])}": int(r["id"])
+                    for _, r in df_gardes_filtre.iterrows()
+                }
+                label_edit = st.selectbox("Choisir le timbre à modifier", list(options_edit.keys()), key="edit_id_sel")
+                id_choisi = options_edit[label_edit]
+                ligne_edit = df_gardes[df_gardes["id"] == id_choisi].iloc[0]
 
             options_albums_edit = {"— Non classé —": None}
             if not df_albums.empty:
@@ -300,7 +316,6 @@ with tab1:
                     supabase.table("ma_collection").delete().eq("id", int(id_choisi)).execute()
                     st.success("Ligne supprimée.")
                     rafraichir_donnees()
-
 # ONGLET 2 : À ÉCHANGER / VENDRE
 with tab2:
     st.subheader("Timbres disponibles pour échange ou vente")
@@ -325,6 +340,7 @@ with tab2:
         if c_ech3.button("🗑️ Supprimer", key="del_ech"):
             supabase.table("ma_collection").delete().eq("id", int(id_ech)).execute()
             rafraichir_donnees()
+
 # ONGLET 3 : ALBUMS (PLAN VISUEL)
 with tab3:
     st.subheader("Créer un album physique")
@@ -413,12 +429,7 @@ with tab3:
                 t_det = match.iloc[0]
                 st.divider()
                 st.subheader(f"🔎 Fiche du timbre sélectionné — N° {t_det['numero_yt']} ({t_det['annee']})")
-                d1, d2, d3 = st.columns([1, 2.5, 1.5])
-
-                if pd.notna(t_det.get("image_url")) and t_det["image_url"]:
-                    d1.image(t_det["image_url"], width=120)
-                else:
-                    d1.caption("🖼️ Pas de visuel")
+                d2, d3 = st.columns([3, 1.5])
 
                 statut_txt = "🔄 À échanger / vendre" if t_det["a_echanger"] else ("🟠 Variété en collection" if t_det["est_variete"] else "🟢 En collection")
                 d2.markdown(
@@ -431,7 +442,6 @@ with tab3:
 
                 d3.metric("Cote brute", f"{float(t_det['cote_unitaire_brute']):,.2f} €".replace(",", " "))
                 d3.metric("Valeur estimée", f"{float(t_det['valeur_unitaire_estimee']):,.2f} €".replace(",", " "))
-
 # ONGLET 4 : OPPORTUNITÉS D'ACHAT / AMÉLIORATION
 with tab4:
     st.subheader("Assistant d'acquisition et d'amélioration")
@@ -481,43 +491,101 @@ with tab4:
 
 # ONGLET 5 : CATALOGUE, COTES & GRAPHIQUES
 with tab5:
-    st.subheader("Ajouter ou mettre à jour une cote (historique 40+ ans)")
-    if not df_cat.empty:
-        options_t = {f"N° {r['numero_yt']} — {r['titre']}": int(r['id']) for _, r in df_cat.iterrows()}
-        with st.form("form_cote_hist"):
-            c1, c2, c3, c4, c5 = st.columns([3, 1, 1, 1, 1])
-            t_label = c1.selectbox("Timbre", list(options_t.keys()))
-            an_c = c2.number_input("Année cote", min_value=1900, max_value=2035, value=2026)
-            c_sc = c3.number_input("Cote **", min_value=0.0, value=0.0)
-            c_ac = c4.number_input("Cote *", min_value=0.0, value=0.0)
-            c_o = c5.number_input("Cote O", min_value=0.0, value=0.0)
-            img_u = st.text_input("URL image du timbre (optionnel)")
-            if st.form_submit_button("💾 Enregistrer la cote"):
-                tid = options_t[t_label]
-                supabase.table("cotes_annuelles").upsert({
-                    "timbre_id": tid,
-                    "annee_cote": int(an_c),
-                    "cote_neuf_sc": float(c_sc),
-                    "cote_neuf_ac": float(c_ac),
-                    "cote_oblitere": float(c_o)
-                }, on_conflict="timbre_id,annee_cote").execute()
-                if img_u.strip():
-                    supabase.table("catalogue_timbres").update({"image_url": img_u.strip()}).eq("id", tid).execute()
-                st.success("Cote enregistrée !")
+    mode_cote = st.radio(
+        "Mode de suivi des cotes :",
+        ["📅 Par année complète (ex. 1940–2014)", "🔖 Par timbre individuel (Y&T)"],
+        horizontal=True
+    )
+    st.divider()
+
+    if mode_cote == "📅 Par année complète (ex. 1940–2014)":
+        st.subheader("Suivi des cotes par année complète")
+        col_an_sel, col_an_vide = st.columns([1.5, 2.5])
+        annee_em = col_an_sel.number_input(
+            "Année d'émission choisie",
+            min_value=1849, max_value=2030, value=1960, step=1
+        )
+
+        sub_an = df_cotes_an[df_cotes_an["annee_emission"] == annee_em].sort_values("annee_cote") if not df_cotes_an.empty else pd.DataFrame()
+
+        with st.form("form_cote_annee_complete"):
+            st.caption(f"Saisir ou mettre à jour la cote de l'année complète **{int(annee_em)}** à une date donnée :")
+            ca1, ca2, ca3, ca4 = st.columns(4)
+            an_cote_global = ca1.number_input("Année de cote", min_value=1900, max_value=2035, value=2026, step=1)
+            c_an_sc = ca2.number_input("Cote ** (€)", min_value=0.0, value=0.0, step=1.0)
+            c_an_ac = ca3.number_input("Cote * (€)", min_value=0.0, value=0.0, step=1.0)
+            c_an_o = ca4.number_input("Cote O (€)", min_value=0.0, value=0.0, step=1.0)
+            notes_an = st.text_input("Remarque optionnelle (ex. hors blocs, avec poste aérienne...)")
+
+            if st.form_submit_button("💾 Enregistrer la cote de l'année"):
+                supabase.table("cotes_annees_completes").upsert({
+                    "annee_emission": int(annee_em),
+                    "annee_cote": int(an_cote_global),
+                    "cote_neuf_sc": float(c_an_sc),
+                    "cote_neuf_ac": float(c_an_ac),
+                    "cote_oblitere": float(c_an_o),
+                    "notes": notes_an.strip() or None
+                }, on_conflict="annee_emission,annee_cote").execute()
+                st.success(f"Cote de l'année {int(annee_em)} (cote {int(an_cote_global)}) enregistrée !")
                 rafraichir_donnees()
 
-        st.subheader("Courbe d'évolution des cotes")
-        t_curve = st.selectbox("Sélectionner un timbre pour le graphique", list(options_t.keys()), key="curve_sel")
-        tid_curve = options_t[t_curve]
-        ligne_cat = df_cat[df_cat["id"] == tid_curve].iloc[0]
-        if pd.notna(ligne_cat.get("image_url")) and ligne_cat["image_url"]:
-            st.image(ligne_cat["image_url"], width=180, caption=f"N° {ligne_cat['numero_yt']}")
+        if not sub_an.empty:
+            st.subheader(f"📈 Évolution de la cote de l'année complète {int(annee_em)}")
+            chart_an = sub_an.set_index("annee_cote")[["cote_neuf_sc", "cote_neuf_ac", "cote_oblitere"]]
+            chart_an.columns = ["Neuf **", "Neuf *", "Oblitéré O"]
+            st.line_chart(chart_an)
 
-        if not df_cotes.empty:
-            sub_c = df_cotes[df_cotes["timbre_id"] == tid_curve].sort_values("annee_cote")
-            if not sub_c.empty:
-                chart_df = sub_c.set_index("annee_cote")[["cote_neuf_sc", "cote_neuf_ac", "cote_oblitere"]]
-                chart_df.columns = ["Neuf **", "Neuf *", "Oblitéré O"]
-                st.line_chart(chart_df)
-            else:
-                st.info("Aucune cote enregistrée pour ce timbre.")
+            df_tab_an = sub_an[["annee_cote", "cote_neuf_sc", "cote_neuf_ac", "cote_oblitere", "notes"]].copy()
+            df_tab_an["Var. ** (€)"] = df_tab_an["cote_neuf_sc"].diff().fillna(0.0)
+            df_tab_an.columns = ["Année cote", "Neuf ** (€)", "Neuf * (€)", "Oblitéré O (€)", "Remarque", "Écart ** (€)"]
+            st.dataframe(df_tab_an, use_container_width=True, hide_index=True)
+
+            del1, del2 = st.columns([2, 1])
+            an_suppr = del1.selectbox("Supprimer une année de cote enregistrée", sub_an["annee_cote"].tolist(), key="del_an_comp")
+            if del2.button("🗑️ Supprimer cette date", key="btn_del_an_comp"):
+                supabase.table("cotes_annees_completes").delete().eq("annee_emission", int(annee_em)).eq("annee_cote", int(an_suppr)).execute()
+                st.success("Date supprimée.")
+                rafraichir_donnees()
+        else:
+            st.info(f"Aucune cote enregistrée pour l'année complète {int(annee_em)}.")
+
+    else:
+        st.subheader("Ajouter ou mettre à jour une cote (historique 40+ ans)")
+        if not df_cat.empty:
+            options_t = {f"N° {r['numero_yt']} — {r['titre']}": int(r['id']) for _, r in df_cat.iterrows()}
+            with st.form("form_cote_hist"):
+                c1, c2, c3, c4, c5 = st.columns([3, 1, 1, 1, 1])
+                t_label = c1.selectbox("Timbre", list(options_t.keys()))
+                an_c = c2.number_input("Année cote", min_value=1900, max_value=2035, value=2026)
+                c_sc = c3.number_input("Cote **", min_value=0.0, value=0.0)
+                c_ac = c4.number_input("Cote *", min_value=0.0, value=0.0)
+                c_o = c5.number_input("Cote O", min_value=0.0, value=0.0)
+                if st.form_submit_button("💾 Enregistrer la cote"):
+                    tid = options_t[t_label]
+                    supabase.table("cotes_annuelles").upsert({
+                        "timbre_id": tid,
+                        "annee_cote": int(an_c),
+                        "cote_neuf_sc": float(c_sc),
+                        "cote_neuf_ac": float(c_ac),
+                        "cote_oblitere": float(c_o)
+                    }, on_conflict="timbre_id,annee_cote").execute()
+                    st.success("Cote enregistrée !")
+                    rafraichir_donnees()
+
+            st.subheader("Courbe d'évolution des cotes")
+            t_curve = st.selectbox("Sélectionner un timbre pour le graphique", list(options_t.keys()), key="curve_sel")
+            tid_curve = options_t[t_curve]
+
+            if not df_cotes.empty:
+                sub_c = df_cotes[df_cotes["timbre_id"] == tid_curve].sort_values("annee_cote")
+                if not sub_c.empty:
+                    chart_df = sub_c.set_index("annee_cote")[["cote_neuf_sc", "cote_neuf_ac", "cote_oblitere"]]
+                    chart_df.columns = ["Neuf **", "Neuf *", "Oblitéré O"]
+                    st.line_chart(chart_df)
+
+                    df_tab_c = sub_c[["annee_cote", "cote_neuf_sc", "cote_neuf_ac", "cote_oblitere"]].copy()
+                    df_tab_c["Var. ** (€)"] = df_tab_c["cote_neuf_sc"].diff().fillna(0.0)
+                    df_tab_c.columns = ["Année cote", "Neuf ** (€)", "Neuf * (€)", "Oblitéré O (€)", "Écart ** (€)"]
+                    st.dataframe(df_tab_c, use_container_width=True, hide_index=True)
+                else:
+                    st.info("Aucune cote enregistrée pour ce timbre.")
