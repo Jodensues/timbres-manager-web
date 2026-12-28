@@ -54,19 +54,23 @@ def charger_donnees():
     cotes_an = fetch_all("cotes_annees_completes", order_col="annee_cote", desc=False)
     coll = fetch_all("vue_collection_detaillee", order_col="id", desc=True)
     albums = fetch_all("albums", order_col="nom", desc=False)
+    blocs = fetch_all("catalogue_blocs", order_col="id", desc=False)
+    cotes_blocs = fetch_all("cotes_blocs", order_col="annee_cote", desc=False)
     return (
         pd.DataFrame(cat),
         pd.DataFrame(cotes),
         pd.DataFrame(cotes_an),
         pd.DataFrame(coll),
         pd.DataFrame(albums),
+        pd.DataFrame(blocs),
+        pd.DataFrame(cotes_blocs),
     )
 
 def rafraichir_donnees():
     charger_donnees.clear()
     st.rerun()
 
-df_cat, df_cotes, df_cotes_an, df_coll, df_albums = charger_donnees()
+df_cat, df_cotes, df_cotes_an, df_coll, df_albums, df_blocs, df_cotes_blocs = charger_donnees()
 
 # --- 3. EN-TÊTE & INDICATEURS GLOBAUX ---
 st.title("📯 Collection Philatélique — France (Yvert & Tellier)")
@@ -82,17 +86,29 @@ else:
     df_echange = pd.DataFrame()
     total_timbres, valeur_totale, nb_echange = 0, 0.0, 0
 
-col1, col2, col3, col4 = st.columns(4)
+total_blocs, valeur_blocs = 0, 0.0
+if not df_blocs.empty:
+    df_blocs_possedes = df_blocs[df_blocs["quantite"] > 0]
+    total_blocs = int(df_blocs_possedes["quantite"].sum()) if not df_blocs_possedes.empty else 0
+    if not df_cotes_blocs.empty and not df_blocs_possedes.empty:
+        dern_cb = df_cotes_blocs.sort_values("annee_cote").groupby("bloc_id").last().reset_index()
+        m_b = pd.merge(df_blocs_possedes, dern_cb[["bloc_id", "cote"]], left_on="id", right_on="bloc_id", how="left")
+        m_b["cote"] = m_b["cote"].fillna(0.0)
+        valeur_blocs = float((m_b["quantite"] * m_b["cote"]).sum())
+
+col1, col2, col3, col4, col5 = st.columns(5)
 col1.metric("📚 Références catalogue", len(df_cat))
-col2.metric("✉️ En collection", total_timbres)
-col3.metric("💶 Valeur collection", f"{valeur_totale:,.2f} €".replace(",", " "))
-col4.metric("🔄 À échanger / vendre", nb_echange)
+col2.metric("✉️ Timbres en collection", total_timbres)
+col3.metric("📑 Carnets / Blocs / Feuilles", total_blocs)
+col4.metric("💶 Valeur globale", f"{(valeur_totale + valeur_blocs):,.2f} €".replace(",", " "))
+col5.metric("🔄 À échanger / vendre", nb_echange)
 
 st.divider()
 
 # --- 4. ONGLETS ---
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "➕ Collection & Saisie",
+    "📑 Carnets, Blocs & Feuilles",
     "🔄 À échanger / vendre",
     "📒 Albums (Visuel)",
     "🛒 Opportunités d'achat",
@@ -316,8 +332,145 @@ with tab1:
                     supabase.table("ma_collection").delete().eq("id", int(id_choisi)).execute()
                     st.success("Ligne supprimée.")
                     rafraichir_donnees()
-# ONGLET 2 : À ÉCHANGER / VENDRE
+
+# ONGLET 2 : CARNETS, BLOCS, FEUILLETS & FEUILLES
 with tab2:
+    st.subheader("Gestion des Carnets, Blocs, Feuillets & Feuilles")
+    if df_blocs.empty:
+        st.info("Aucune référence enregistrée dans cette catégorie.")
+    else:
+        dern_cotes_b = {}
+        if not df_cotes_blocs.empty:
+            for _, rc in df_cotes_blocs.sort_values("annee_cote").iterrows():
+                dern_cotes_b[int(rc["bloc_id"])] = (int(rc["annee_cote"]), float(rc["cote"]))
+
+        df_b_vue = df_blocs.copy()
+        df_b_vue["cote_actuelle"] = df_b_vue["id"].apply(lambda x: dern_cotes_b.get(int(x), (2026, 0.0))[1])
+        df_b_vue["total_estime"] = df_b_vue["quantite"] * df_b_vue["cote_actuelle"]
+
+        cb1, cb2, cb3 = st.columns([1.8, 1.4, 1.5])
+        cats_dispos = ["Toutes les catégories"] + sorted(df_b_vue["categorie"].unique().tolist())
+        cat_sel = cb1.selectbox("Catégorie", cats_dispos)
+        statut_b = cb2.selectbox("Afficher", ["Possédés uniquement (Qté > 0)", "Tout le catalogue (y compris manquants)", "Manquants uniquement (Qté = 0)"])
+        rech_b = cb3.text_input("Chercher (N° Y&T, année, porte-vue...)")
+
+        if cat_sel != "Toutes les catégories":
+            df_b_vue = df_b_vue[df_b_vue["categorie"] == cat_sel]
+        if statut_b == "Possédés uniquement (Qté > 0)":
+            df_b_vue = df_b_vue[df_b_vue["quantite"] > 0]
+        elif statut_b == "Manquants uniquement (Qté = 0)":
+            df_b_vue = df_b_vue[df_b_vue["quantite"] == 0]
+
+        if rech_b.strip():
+            mb = rech_b.strip().lower()
+            df_b_vue = df_b_vue[
+                df_b_vue["numero_yt"].astype(str).str.lower().str.contains(mb) |
+                df_b_vue["annee"].fillna(0).astype(int).astype(str).str.contains(mb) |
+                df_b_vue["porte_vue"].fillna("").astype(str).str.lower().str.contains(mb)
+            ]
+
+        df_b_vue = df_b_vue.sort_values(by=["categorie", "id"], ascending=[True, True]).reset_index(drop=True)
+
+        m_b1, m_b2, m_b3 = st.columns(3)
+        m_b1.metric("Références affichées", len(df_b_vue))
+        m_b2.metric("Exemplaires possédés", int(df_b_vue["quantite"].sum()))
+        m_b3.metric("Valeur du filtre", f"{float(df_b_vue['total_estime'].sum()):,.2f} €".replace(",", " "))
+
+        st.caption("💡 **Cliquez sur la case tout à gauche d'une ligne** pour compléter l'année, modifier la quantité, le porte-vue ou suivre sa cote historique :")
+
+        df_b_aff = df_b_vue[[
+            "id", "categorie", "numero_yt", "annee", "quantite",
+            "cote_actuelle", "total_estime", "porte_vue", "page", "notes"
+        ]].copy()
+        df_b_aff["annee"] = df_b_aff["annee"].apply(lambda x: int(x) if pd.notna(x) else None)
+        df_b_aff["page"] = df_b_aff["page"].apply(lambda x: int(x) if pd.notna(x) else None)
+        df_b_aff.columns = [
+            "ID", "Catégorie", "N° Y&T", "Année", "Qté",
+            "Cote unit. (€)", "Total (€)", "Porte-vue", "Page", "Remarque"
+        ]
+        sel_bloc = st.dataframe(
+            df_b_aff,
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="table_blocs_click"
+        )
+        if not df_b_vue.empty:
+            st.divider()
+            lignes_b_sel = sel_bloc.selection.rows if sel_bloc and hasattr(sel_bloc, "selection") else []
+            if lignes_b_sel:
+                bloc_edit = df_b_vue.iloc[lignes_b_sel[0]]
+                id_bloc_sel = int(bloc_edit["id"])
+                st.subheader(f"✏️ Fiche sélectionnée : {bloc_edit['categorie']} — N° {bloc_edit['numero_yt']}")
+            else:
+                st.subheader("✏️ Compléter ou modifier une référence")
+                opts_b = {
+                    f"{r['categorie']} — N° {r['numero_yt']} (Qté: {int(r['quantite'])})": int(r["id"])
+                    for _, r in df_b_vue.iterrows()
+                }
+                lbl_b = st.selectbox("Choisir une référence dans la liste filtrée", list(opts_b.keys()), key="sel_bloc_edit")
+                id_bloc_sel = opts_b[lbl_b]
+                bloc_edit = df_blocs[df_blocs["id"] == id_bloc_sel].iloc[0]
+
+            col_b_form, col_b_hist = st.columns([1.3, 1.2], gap="large")
+
+            with col_b_form:
+                st.markdown("**Informations & Rangement (Porte-vue)**")
+                with st.form("form_edit_bloc"):
+                    fb1, fb2 = st.columns(2)
+                    val_an_b = int(bloc_edit["annee"]) if pd.notna(bloc_edit["annee"]) else 0
+                    new_an_b = fb1.number_input("Année d'émission (0 si inconnue)", min_value=0, max_value=2035, value=val_an_b, step=1)
+                    new_qte_b = fb2.number_input("Quantité possédée", min_value=0, value=int(bloc_edit["quantite"]), step=1)
+
+                    fb3, fb4 = st.columns(2)
+                    val_pv = str(bloc_edit["porte_vue"]) if pd.notna(bloc_edit["porte_vue"]) else ""
+                    new_pv = fb3.text_input("Porte-vue (ex: 1, 2...)", value=val_pv)
+                    val_pg_b = int(bloc_edit["page"]) if pd.notna(bloc_edit["page"]) else 0
+                    new_pg_b = fb4.number_input("Page du porte-vue", min_value=0, value=val_pg_b, step=1)
+
+                    val_notes_b = str(bloc_edit["notes"]) if pd.notna(bloc_edit["notes"]) else ""
+                    new_notes_b = st.text_input("Commentaire personnalisé", value=val_notes_b)
+
+                    if st.form_submit_button("💾 Enregistrer la fiche"):
+                        supabase.table("catalogue_blocs").update({
+                            "annee": int(new_an_b) if new_an_b > 0 else None,
+                            "quantite": int(new_qte_b),
+                            "porte_vue": new_pv.strip() or None,
+                            "page": int(new_pg_b) if new_pg_b > 0 else None,
+                            "notes": new_notes_b.strip() or None,
+                        }).eq("id", id_bloc_sel).execute()
+                        st.success("Fiche mise à jour !")
+                        rafraichir_donnees()
+
+            with col_b_hist:
+                st.markdown("**Cotes & Évolution historique**")
+                sub_cb = df_cotes_blocs[df_cotes_blocs["bloc_id"] == id_bloc_sel].sort_values("annee_cote") if not df_cotes_blocs.empty else pd.DataFrame()
+                cote_def = float(sub_cb.iloc[-1]["cote"]) if not sub_cb.empty else 0.0
+
+                with st.form("form_cote_bloc"):
+                    fcb1, fcb2 = st.columns(2)
+                    an_cb = fcb1.number_input("Année de cote", min_value=1900, max_value=2035, value=2026, step=1)
+                    val_cb = fcb2.number_input("Cote unitaire (€)", min_value=0.0, value=cote_def, step=1.0)
+                    if st.form_submit_button("💾 Enregistrer la cote"):
+                        supabase.table("cotes_blocs").upsert({
+                            "bloc_id": id_bloc_sel,
+                            "annee_cote": int(an_cb),
+                            "cote": float(val_cb),
+                        }, on_conflict="bloc_id,annee_cote").execute()
+                        st.success("Cote enregistrée !")
+                        rafraichir_donnees()
+
+                if not sub_cb.empty:
+                    st.line_chart(sub_cb.set_index("annee_cote")[["cote"]].rename(columns={"cote": "Cote (€)"}))
+                    df_tab_cb = sub_cb[["annee_cote", "cote"]].copy()
+                    df_tab_cb["Écart (€)"] = df_tab_cb["cote"].diff().fillna(0.0)
+                    df_tab_cb.columns = ["Année cote", "Cote (€)", "Écart (€)"]
+                    st.dataframe(df_tab_cb, use_container_width=True, hide_index=True)
+
+
+# ONGLET 2 : À ÉCHANGER / VENDRE
+with tab3:
     st.subheader("Timbres disponibles pour échange ou vente")
     if df_echange.empty:
         st.info("Aucun timbre marqué comme 'À échanger / vendre'.")
@@ -342,7 +495,7 @@ with tab2:
             rafraichir_donnees()
 
 # ONGLET 3 : ALBUMS (PLAN VISUEL)
-with tab3:
+with tab4:
     st.subheader("Créer un album physique")
     with st.form("form_album"):
         c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
@@ -443,7 +596,7 @@ with tab3:
                 d3.metric("Cote brute", f"{float(t_det['cote_unitaire_brute']):,.2f} €".replace(",", " "))
                 d3.metric("Valeur estimée", f"{float(t_det['valeur_unitaire_estimee']):,.2f} €".replace(",", " "))
 # ONGLET 4 : OPPORTUNITÉS D'ACHAT / AMÉLIORATION
-with tab4:
+with tab5:
     st.subheader("Assistant d'acquisition et d'amélioration")
     ordre_etat = {"Abîmé": 1, "Bon": 2, "Très bon": 3}
 
@@ -490,7 +643,7 @@ with tab4:
             st.dataframe(df_res, use_container_width=True, hide_index=True)
 
 # ONGLET 5 : CATALOGUE, COTES & GRAPHIQUES
-with tab5:
+with tab6:
     mode_cote = st.radio(
         "Mode de suivi des cotes :",
         ["📅 Par année complète (ex. 1940–2014)", "🔖 Par timbre individuel (Y&T)"],
