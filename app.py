@@ -543,6 +543,14 @@ with tab4:
             page_gauche = page_sel - 1
             page_droite = page_sel
 
+        sous_alb = df_coll[df_coll["album_id"] == alb["id"]] if not df_coll.empty else pd.DataFrame()
+        if not sous_alb.empty:
+            qtes_alb = sous_alb["quantite"].fillna(1)
+            cote_tot_alb = (sous_alb["cote_unitaire_brute"].fillna(0) * qtes_alb).sum()
+            val_tot_alb = (sous_alb["valeur_unitaire_estimee"].fillna(0) * qtes_alb).sum()
+            st.info(f"📒 **Total {nom_sel}** ({int(qtes_alb.sum())} timbres rangés) : Cote brute **{cote_tot_alb:,.2f} €** | Valeur estimée **{val_tot_alb:,.2f} €**".replace(",", " "))
+
+
         st.caption("Cliquez sur un timbre pour voir sa fiche ou sur une case vide (L-C) pour y ranger un timbre | 🟢 Collection | 🟠 Variété | 🔵 À échanger")
 
         if "timbre_case_sel" not in st.session_state:
@@ -560,10 +568,22 @@ with tab4:
                     )
                     return
 
-                st.markdown(f"#### 📄 Page {num_page}")
                 sous = df_coll[
                     (df_coll["album_id"] == alb["id"]) & (df_coll["page"] == num_page)
                 ] if not df_coll.empty else pd.DataFrame()
+
+                if not sous.empty:
+                    qtes = sous["quantite"].fillna(1)
+                    cote_p = (sous["cote_unitaire_brute"].fillna(0) * qtes).sum()
+                    val_p = (sous["valeur_unitaire_estimee"].fillna(0) * qtes).sum()
+                    st.markdown(
+                        f"#### 📄 Page {num_page} — "
+                        f"<span style='font-size:14px; font-weight:normal; color:#2e7d32;'>"
+                        f"Cote brute : <b>{cote_p:,.2f} €</b> | Valeur : <b>{val_p:,.2f} €</b></span>",
+                        unsafe_allow_html=True
+                    )
+                else:
+                    st.markdown(f"#### 📄 Page {num_page}")
 
                 grille = {}
                 if not sous.empty:
