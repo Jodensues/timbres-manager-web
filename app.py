@@ -675,22 +675,62 @@ with tab4:
             match = df_coll[df_coll["id"] == st.session_state.timbre_case_sel]
             if not match.empty:
                 t_det = match.iloc[0]
+                id_det = int(t_det["id"])
                 st.divider()
-                st.subheader(f"🔎 Fiche du timbre sélectionné — N° {t_det['numero_yt']} ({t_det['annee']})")
-                d2, d3 = st.columns([3, 1.5])
+                h1, h2 = st.columns([4, 1])
+                h1.subheader(f"🔎 Fiche du timbre — N° {t_det['numero_yt']} ({t_det['annee']}) — {t_det['titre']}")
+                if h2.button("✖️ Fermer", key="close_fiche_alb", use_container_width=True):
+                    st.session_state.timbre_case_sel = None
+                    st.rerun()
 
-                statut_txt = "🔄 À échanger / vendre" if t_det["a_echanger"] else ("🟠 Variété en collection" if t_det["est_variete"] else "🟢 En collection")
-                d2.markdown(
-                    f"**Intitulé :** {t_det['titre']}  \n"
-                    f"**Type & État :** `{t_det['type_timbre']}` — **{t_det['etat']}** (Qté : {int(t_det['quantite'])})  \n"
-                    f"**Statut :** {statut_txt}  \n"
-                    f"**Emplacement :** {t_det['nom_album']} — Page **{int(t_det['page'])}**, Ligne **{int(t_det['ligne'])}**, Case **{int(t_det['colonne'])}**  \n"
-                    f"**Commentaire :** {t_det['notes'] if pd.notna(t_det['notes']) and t_det['notes'] else '*Aucun commentaire*'}"
-                )
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Emplacement", f"P.{int(t_det['page'])} — L.{int(t_det['ligne'])} — C.{int(t_det['colonne'])}")
+                m2.metric("Cote brute", f"{float(t_det['cote_unitaire_brute']):,.2f} €".replace(",", " "))
+                m3.metric("Valeur estimée", f"{float(t_det['valeur_unitaire_estimee']):,.2f} €".replace(",", " "))
 
-                d3.metric("Cote brute", f"{float(t_det['cote_unitaire_brute']):,.2f} €".replace(",", " "))
-                d3.metric("Valeur estimée", f"{float(t_det['valeur_unitaire_estimee']):,.2f} €".replace(",", " "))
+                types_list = ["**", "*", "O"]
+                etats_list = ["Très bon", "Bon", "Abîmé"]
 
+                with st.form(f"form_edit_case_alb_{id_det}"):
+                    st.caption("Modifier les caractéristiques de ce timbre rangé :")
+                    e1, e2, e3 = st.columns(3)
+                    new_type = e1.selectbox("Type", types_list, index=types_list.index(t_det["type_timbre"]))
+                    new_etat = e2.selectbox("État", etats_list, index=etats_list.index(t_det["etat"]))
+                    new_qte = e3.number_input("Quantité", min_value=1, value=int(t_det["quantite"]), step=1)
+
+                    e4, e5, e6 = st.columns([1.2, 1.5, 2.3])
+                    new_var = e4.checkbox("Variété (cote manuelle)", value=bool(t_det["est_variete"]))
+                    val_cote_man = float(t_det["cote_manuelle"]) if pd.notna(t_det["cote_manuelle"]) else 0.0
+                    new_cote_man = e5.number_input("Cote manuelle brute (€)", min_value=0.0, value=val_cote_man, step=1.0)
+                    new_ech = e6.checkbox("À échanger / vendre", value=bool(t_det["a_echanger"]))
+
+                    val_notes = str(t_det["notes"]) if pd.notna(t_det["notes"]) else ""
+                    new_notes = st.text_input("Commentaire personnalisé", value=val_notes)
+
+                    b_save, b_retirer = st.columns([2, 1.2])
+                    if b_save.form_submit_button("💾 Enregistrer les modifications", type="primary"):
+                        supabase.table("ma_collection").update({
+                            "type_timbre": new_type,
+                            "etat": new_etat,
+                            "quantite": int(new_qte),
+                            "est_variete": bool(new_var),
+                            "cote_manuelle": float(new_cote_man) if new_var else None,
+                            "a_echanger": bool(new_ech),
+                            "notes": new_notes.strip() or None
+                        }).eq("id", id_det).execute()
+                        st.success("Timbre mis à jour !")
+                        rafraichir_donnees()
+
+                    if b_retirer.form_submit_button("📤 Retirer de l'album"):
+                        supabase.table("ma_collection").update({
+                            "album_id": None,
+                            "page": None,
+                            "ligne": None,
+                            "colonne": None
+                        }).eq("id", id_det).execute()
+                        st.session_state.timbre_case_sel = None
+                        st.success("Timbre retiré de l'album (remis en non classé) !")
+                        rafraichir_donnees()
 # ONGLET 4 : OPPORTUNITÉS D'ACHAT / AMÉLIORATION
 with tab5:
     st.subheader("Assistant d'acquisition et d'amélioration")
