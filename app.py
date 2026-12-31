@@ -593,32 +593,63 @@ with tab4:
             alb_id_v, page_v, ligne_v, col_v = st.session_state.case_vide_sel
             if alb_id_v == int(alb["id"]):
                 st.divider()
-                st.subheader(f"📥 Ranger un timbre non classé — Page {page_v}, Ligne {ligne_v}, Case {col_v}")
-                df_non_classes = df_coll[df_coll["album_id"].isna()] if not df_coll.empty else pd.DataFrame()
+                h1, h2 = st.columns([4, 1])
+                h1.subheader(f"📥 Ranger un timbre — Page {page_v}, Ligne {ligne_v}, Case {col_v}")
+                if h2.button("✖️ Fermer", use_container_width=True):
+                    st.session_state.case_vide_sel = None
+                    st.rerun()
+
+                df_non_classes = df_coll[df_coll["album_id"].isna()].copy() if not df_coll.empty else pd.DataFrame()
                 if df_non_classes.empty:
                     st.info("Tous les timbres de votre collection sont déjà classés dans un album !")
                 else:
+                    df_non_classes = df_non_classes.sort_values(by=["timbre_id", "id"], ascending=[True, True]).reset_index(drop=True)
                     options_timbres = {
-                        f"N° {r['numero_yt']} ({r['annee']}) — {r['titre']} [{r['type_timbre']} | {r['etat']}] (ID:{int(r['id'])})": int(r["id"])
+                        f"N° {r['numero_yt']} ({r['annee']}) — {r['titre']} [{r['type_timbre']} | {r['etat']}] (ID #{int(r['id'])})": int(r["id"])
                         for _, r in df_non_classes.iterrows()
                     }
-                    f1, f2, f3 = st.columns([4, 1.5, 1])
-                    choix_t = f1.selectbox("Choisir ou rechercher un timbre non classé", list(options_timbres.keys()), key="sel_timbre_non_classe")
-                    if f2.button("✅ Placer ici", type="primary", use_container_width=True):
-                        id_t_sel = options_timbres[choix_t]
-                        supabase.table("ma_collection").update({
-                            "album_id": alb_id_v,
-                            "page": page_v,
-                            "ligne": ligne_v,
-                            "colonne": col_v
-                        }).eq("id", id_t_sel).execute()
-                        st.session_state.case_vide_sel = None
-                        st.session_state.timbre_case_sel = id_t_sel
-                        st.success("Timbre rangé à cet emplacement !")
-                        rafraichir_donnees()
-                    if f3.button("✖️ Fermer", use_container_width=True):
-                        st.session_state.case_vide_sel = None
-                        st.rerun()
+                    choix_t = st.selectbox("Choisir ou rechercher un timbre non classé (ordre croissant Y&T)", list(options_timbres.keys()), key="sel_timbre_non_classe")
+                    id_t_sel = options_timbres[choix_t]
+                    t_edit = df_non_classes[df_non_classes["id"] == id_t_sel].iloc[0]
+
+                    types_list = ["**", "*", "O"]
+                    etats_list = ["Très bon", "Bon", "Abîmé"]
+
+                    with st.form(f"form_ranger_case_{id_t_sel}"):
+                        st.caption("Vérifiez ou modifiez les caractéristiques du timbre avant de valider son placement :")
+                        e1, e2, e3 = st.columns(3)
+                        new_type = e1.selectbox("Type", types_list, index=types_list.index(t_edit["type_timbre"]))
+                        new_etat = e2.selectbox("État", etats_list, index=etats_list.index(t_edit["etat"]))
+                        new_qte = e3.number_input("Quantité", min_value=1, value=int(t_edit["quantite"]), step=1)
+
+                        e4, e5, e6 = st.columns([1.2, 1.5, 2.3])
+                        new_var = e4.checkbox("Variété (cote manuelle)", value=bool(t_edit["est_variete"]))
+                        val_cote_man = float(t_edit["cote_manuelle"]) if pd.notna(t_edit["cote_manuelle"]) else 0.0
+                        new_cote_man = e5.number_input("Cote manuelle brute (€)", min_value=0.0, value=val_cote_man, step=1.0)
+                        new_ech = e6.checkbox("À échanger / vendre", value=bool(t_edit["a_echanger"]))
+
+                        val_notes = str(t_edit["notes"]) if pd.notna(t_edit["notes"]) else ""
+                        new_notes = st.text_input("Commentaire personnalisé", value=val_notes)
+
+                        if st.form_submit_button("✅ Enregistrer les modifications et placer dans cette case", type="primary"):
+                            supabase.table("ma_collection").update({
+                                "type_timbre": new_type,
+                                "etat": new_etat,
+                                "quantite": int(new_qte),
+                                "est_variete": bool(new_var),
+                                "cote_manuelle": float(new_cote_man) if new_var else None,
+                                "a_echanger": bool(new_ech),
+                                "notes": new_notes.strip() or None,
+                                "album_id": alb_id_v,
+                                "page": page_v,
+                                "ligne": ligne_v,
+                                "colonne": col_v
+                            }).eq("id", id_t_sel).execute()
+                            st.session_state.case_vide_sel = None
+                            st.session_state.timbre_case_sel = id_t_sel
+                            st.success("Timbre mis à jour et rangé à cet emplacement !")
+                            rafraichir_donnees()
+
 
         if st.session_state.timbre_case_sel is not None and not df_coll.empty:
             match = df_coll[df_coll["id"] == st.session_state.timbre_case_sel]
