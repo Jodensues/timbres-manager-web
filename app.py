@@ -516,11 +516,23 @@ with tab4:
     if not df_albums.empty:
         st.subheader("Visualisation « Livre ouvert » de l'album")
         album_map = {r["nom"]: r for _, r in df_albums.iterrows()}
-        v1, v2 = st.columns([2, 1])
+        v1, v2, v3 = st.columns([2, 1, 1])
         nom_sel = v1.selectbox("Choisir un album", list(album_map.keys()))
         alb = album_map[nom_sel]
         max_p = int(alb["nb_pages"])
         page_sel = v2.number_input("Aller à la page", min_value=1, max_value=max_p, value=1)
+
+        with v3.popover("🗑️ Supprimer l'album", use_container_width=True):
+            st.warning(f"Supprimer **{nom_sel}** ?\n\nLes timbres rangés dedans ne seront pas supprimés, ils redeviendront **non classés**.")
+            if st.button("✅ Confirmer la suppression", key=f"del_alb_{alb['id']}", type="primary", use_container_width=True):
+                supabase.table("ma_collection").update({
+                    "album_id": None, "page": None, "ligne": None, "colonne": None
+                }).eq("album_id", int(alb["id"])).execute()
+                supabase.table("albums").delete().eq("id", int(alb["id"])).execute()
+                st.session_state.timbre_case_sel = None
+                st.session_state.case_vide_sel = None
+                st.success("Album supprimé et timbres remis en non classés !")
+                rafraichir_donnees()
 
         if page_sel == 1:
             page_gauche, page_droite = None, 1
@@ -531,10 +543,12 @@ with tab4:
             page_gauche = page_sel - 1
             page_droite = page_sel
 
-        st.caption("Cliquez sur un timbre de la grille pour afficher sa fiche détaillée | 🟢 En collection | 🟠 Variété | 🔵 À échanger/vendre")
+        st.caption("Cliquez sur un timbre pour voir sa fiche ou sur une case vide (L-C) pour y ranger un timbre | 🟢 Collection | 🟠 Variété | 🔵 À échanger")
 
         if "timbre_case_sel" not in st.session_state:
             st.session_state.timbre_case_sel = None
+        if "case_vide_sel" not in st.session_state:
+            st.session_state.case_vide_sel = None
 
         def dessiner_page(col_conteneur, num_page):
             with col_conteneur:
@@ -566,15 +580,45 @@ with tab4:
                             label_btn = f"{badge} {r_case['numero_yt']} ({r_case['type_timbre']})"
                             if cols[c_idx - 1].button(label_btn, key=f"case_{alb['id']}_{num_page}_{l_idx}_{c_idx}", use_container_width=True):
                                 st.session_state.timbre_case_sel = int(r_case["id"])
+                                st.session_state.case_vide_sel = None
                         else:
-                            cols[c_idx - 1].markdown(
-                                f"<div style='border:1px solid #e6e6e6; border-radius:4px; padding:6px 2px; text-align:center; color:#bbb; font-size:10px;'>{l_idx}-{c_idx}</div>",
-                                unsafe_allow_html=True
-                            )
+                            if cols[c_idx - 1].button(f"{l_idx}-{c_idx}", key=f"vide_{alb['id']}_{num_page}_{l_idx}_{c_idx}", use_container_width=True):
+                                st.session_state.case_vide_sel = (int(alb["id"]), int(num_page), int(l_idx), int(c_idx))
+                                st.session_state.timbre_case_sel = None
 
         col_g, col_d = st.columns(2, gap="large")
         dessiner_page(col_g, page_gauche)
         dessiner_page(col_d, page_droite)
+        if st.session_state.case_vide_sel is not None:
+            alb_id_v, page_v, ligne_v, col_v = st.session_state.case_vide_sel
+            if alb_id_v == int(alb["id"]):
+                st.divider()
+                st.subheader(f"📥 Ranger un timbre non classé — Page {page_v}, Ligne {ligne_v}, Case {col_v}")
+                df_non_classes = df_coll[df_coll["album_id"].isna()] if not df_coll.empty else pd.DataFrame()
+                if df_non_classes.empty:
+                    st.info("Tous les timbres de votre collection sont déjà classés dans un album !")
+                else:
+                    options_timbres = {
+                        f"N° {r['numero_yt']} ({r['annee']}) — {r['titre']} [{r['type_timbre']} | {r['etat']}] (ID:{int(r['id'])})": int(r["id"])
+                        for _, r in df_non_classes.iterrows()
+                    }
+                    f1, f2, f3 = st.columns([4, 1.5, 1])
+                    choix_t = f1.selectbox("Choisir ou rechercher un timbre non classé", list(options_timbres.keys()), key="sel_timbre_non_classe")
+                    if f2.button("✅ Placer ici", type="primary", use_container_width=True):
+                        id_t_sel = options_timbres[choix_t]
+                        supabase.table("ma_collection").update({
+                            "album_id": alb_id_v,
+                            "page": page_v,
+                            "ligne": ligne_v,
+                            "colonne": col_v
+                        }).eq("id", id_t_sel).execute()
+                        st.session_state.case_vide_sel = None
+                        st.session_state.timbre_case_sel = id_t_sel
+                        st.success("Timbre rangé à cet emplacement !")
+                        rafraichir_donnees()
+                    if f3.button("✖️ Fermer", use_container_width=True):
+                        st.session_state.case_vide_sel = None
+                        st.rerun()
 
         if st.session_state.timbre_case_sel is not None and not df_coll.empty:
             match = df_coll[df_coll["id"] == st.session_state.timbre_case_sel]
@@ -595,6 +639,7 @@ with tab4:
 
                 d3.metric("Cote brute", f"{float(t_det['cote_unitaire_brute']):,.2f} €".replace(",", " "))
                 d3.metric("Valeur estimée", f"{float(t_det['valeur_unitaire_estimee']):,.2f} €".replace(",", " "))
+
 # ONGLET 4 : OPPORTUNITÉS D'ACHAT / AMÉLIORATION
 with tab5:
     st.subheader("Assistant d'acquisition et d'amélioration")
